@@ -1,0 +1,80 @@
+# phpVMS 7.x on Dokploy.
+#
+# MySQL and Redis are external: nothing here runs a database, a cache or a
+# web proxy. Set these in Dokploy's Environment tab (Dokploy writes them to the
+# .env that env_file reads below):
+#
+#   APP_URL=https://your.domain          DB_CONNECTION=mysql
+#   APP_KEY=base64:...                   DB_HOST / DB_PORT / DB_DATABASE
+#   APP_ENV=production                   DB_USERNAME / DB_PASSWORD
+#   APP_DEBUG=false                      REDIS_HOST / REDIS_PORT / REDIS_PASSWORD
+#
+# Routing: in Dokploy, add a Domain on the `app` service, container port 8080.
+# Dokploy's Traefik terminates HTTPS and forwards to the nginx inside the image.
+#
+# No container_name and no published ports: Dokploy names the containers and
+# routes traffic itself, and fixed names break its logs, metrics and redeploys.
+#
+# Volumes are named, not ./bind mounts: Dokploy re-clones the repository on
+# every deploy, so anything under the project folder would be wiped.
+services:
+  app:
+    image: phpvms:app
+    build:
+      context: .
+      args:
+        WWWUSER: ${WWWUSER:-1000}
+        WWWGROUP: ${WWWGROUP:-1000}
+    user: "${WWWUSER:-1000}:${WWWGROUP:-1000}"
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PHP_OPCACHE_ENABLE: 1
+      AUTORUN_ENABLED: true
+    expose:
+      - 8080
+    volumes:
+      - phpvms_uploads:/var/www/html/public/uploads:rw
+      - phpvms_storage:/var/www/html/storage:rw
+
+  task:
+    image: phpvms:app
+    user: "${WWWUSER:-1000}:${WWWGROUP:-1000}"
+    restart: unless-stopped
+    command: ["php", "/var/www/html/artisan", "schedule:work"]
+    stop_signal: SIGTERM
+    env_file: .env
+    environment:
+      PHP_OPCACHE_ENABLE: 1
+      AUTORUN_ENABLED: false
+    healthcheck:
+      test: ["CMD", "healthcheck-schedule"]
+      start_period: 10s
+    volumes:
+      - phpvms_uploads:/var/www/html/public/uploads:rw
+      - phpvms_storage:/var/www/html/storage:rw
+    depends_on:
+      - app
+
+  queue:
+    image: phpvms:app
+    user: "${WWWUSER:-1000}:${WWWGROUP:-1000}"
+    restart: unless-stopped
+    command: ["php", "/var/www/html/artisan", "queue:work", "--tries=3"]
+    stop_signal: SIGTERM
+    env_file: .env
+    environment:
+      PHP_OPCACHE_ENABLE: 1
+      AUTORUN_ENABLED: false
+    healthcheck:
+      test: ["CMD", "healthcheck-queue"]
+      start_period: 10s
+    volumes:
+      - phpvms_uploads:/var/www/html/public/uploads:rw
+      - phpvms_storage:/var/www/html/storage:rw
+    depends_on:
+      - app
+
+volumes:
+  phpvms_storage:
+  phpvms_uploads:

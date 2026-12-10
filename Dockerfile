@@ -16,7 +16,10 @@ RUN composer install \
     --no-scripts \
     --prefer-dist
 
-FROM serversideup/php:8.3-fpm
+# fpm-nginx, not plain fpm: the image serves HTTP on 8080 itself, so a reverse
+# proxy (Dokploy's Traefik) can front it without a separate Caddy/nginx container.
+# Pinned so a rebuild cannot silently move to a new serversideup major.
+FROM serversideup/php:8.3-fpm-nginx-v5.0.2
 
 ARG WWWUSER=1000
 ARG WWWGROUP=1000
@@ -33,9 +36,11 @@ RUN apt-get update; \
         apt-get install -yqq --no-install-recommends --show-progress \
         mariadb-client
 
-# Deal with permissions
-RUN usermod -ou $WWWUSER www-data \
-    && groupmod -og $WWWGROUP www-data
+# Deal with permissions. serversideup's helpers, not usermod/groupmod: the
+# fpm-nginx image writes /etc/nginx/nginx.conf at startup, so nginx's own files
+# must follow www-data to its new UID/GID or the container exits on boot.
+RUN docker-php-serversideup-set-id www-data $WWWUSER:$WWWGROUP \
+    && docker-php-serversideup-set-file-permissions --owner $WWWUSER:$WWWGROUP --service fpm-nginx
 
 # Drop back to our unprivileged user
 USER www-data
