@@ -9,6 +9,13 @@
 #   APP_ENV=production                   DB_USERNAME / DB_PASSWORD
 #   APP_DEBUG=false                      REDIS_HOST / REDIS_PORT / REDIS_PASSWORD
 #
+# DB_HOST / REDIS_HOST depend on where the server runs:
+#   - Dokploy database service: its internal host (Dokploy shows it on the
+#     service's page), reached over dokploy-network.
+#   - Installed on the Dokploy host itself: host.docker.internal. The server must
+#     listen beyond 127.0.0.1 and the DB user must not be limited to localhost.
+#   - Elsewhere: its hostname or IP, with this server allowed through its firewall.
+#
 # Routing: in Dokploy, add a Domain on the `app` service, container port 8080.
 # Dokploy's Traefik terminates HTTPS and forwards to the nginx inside the image.
 #
@@ -20,6 +27,12 @@
 services:
   app:
     image: phpvms:app
+    extra_hosts:
+      # DB_HOST=host.docker.internal reaches a MySQL server on the Dokploy host.
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - dokploy-network
     build:
       context: .
       args:
@@ -39,6 +52,12 @@ services:
 
   task:
     image: phpvms:app
+    extra_hosts:
+      # DB_HOST=host.docker.internal reaches a MySQL server on the Dokploy host.
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - dokploy-network
     user: "${WWWUSER:-1000}:${WWWGROUP:-1000}"
     restart: unless-stopped
     command: ["php", "/var/www/html/artisan", "schedule:work"]
@@ -58,6 +77,12 @@ services:
 
   queue:
     image: phpvms:app
+    extra_hosts:
+      # DB_HOST=host.docker.internal reaches a MySQL server on the Dokploy host.
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - dokploy-network
     user: "${WWWUSER:-1000}:${WWWGROUP:-1000}"
     restart: unless-stopped
     command: ["php", "/var/www/html/artisan", "queue:work", "--tries=3"]
@@ -74,6 +99,13 @@ services:
       - phpvms_storage:/var/www/html/storage:rw
     depends_on:
       - app
+
+# dokploy-network is where Dokploy's own database and Redis services live.
+# Joining it lets DB_HOST / REDIS_HOST use their internal hostnames. Every
+# service needs it, not only `app`: task and queue talk to the database too.
+networks:
+  dokploy-network:
+    external: true
 
 volumes:
   phpvms_storage:
